@@ -1,0 +1,9 @@
+//Request for the Rate Limiter API
+
+// /health
+GET http://localhost:8080/health
+
+// /v1/events
+POST http://localhost:8080/v1/events
+Content-Type: application/json"
+{"source": "checkout-service", "type": "payment.succeeded"}

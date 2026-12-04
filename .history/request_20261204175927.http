@@ -1,0 +1,5 @@
+//Request for the Rate Limiter API
+
+// /health
+
+curl -X Get http://localhost:8080/health -H "Content-Type: application/json"
