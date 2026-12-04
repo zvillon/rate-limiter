@@ -1,10 +1,16 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"log"
 	"net/http"
+	"os"
 	"time"
+
+	"github.com/joho/godotenv"
+	"github.com/redis/go-redis/v9"
+	"github.com/zvillon/pulse-ingest/internal/ratelimit"
 )
 
 type Event struct {
@@ -15,6 +21,31 @@ type Event struct {
 }
 
 func main() {
+	// Init env variable
+	err := godotenv.Load(".env")
+
+	if err != nil {
+		log.Println("no .env file, using environment variables")
+	}
+
+	// Init redis
+	redisPort, serverDomain := os.Getenv("REDIS_PORT"), os.Getenv("SERVER_DOMAIN")
+	rdb := redis.NewClient(&redis.Options{
+		Addr: serverDomain + ":" + redisPort,
+	})
+	defer rdb.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	if err := ratelimit.Ping(ctx, rdb); err != nil {
+		log.Fatalf("Connection to Redis failed : %v", err)
+	}
+	log.Printf("Connection to Redis successful")
+
+	limiter := ratelimit.NewLimiter(rdb, 5, 1*time.Minute)
+
+	// Init mux, go's native http package
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
@@ -22,7 +53,8 @@ func main() {
 		w.Write([]byte(`{"status":"ok"}`))
 	})
 
-	mux.HandleFunc("POST /v1/events", handleIngestEvent)
+	ingestHandler := http.HandlerFunc(handleIngestEvent)
+	mux.Handle("POST /v1/events", limiter.Middleware(ingestHandler))
 
 	addr := ":8080"
 
