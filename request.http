@@ -4,8 +4,10 @@
 GET http://localhost:8080/health
 
 ### Ingest valid event
+### Only X request allowed per Y time
 POST http://localhost:8080/v1/events
 Content-Type: application/json
+X-API-Key: client-key-1
 
 {
     "source": "checkout-service",
@@ -16,11 +18,22 @@ Content-Type: application/json
     }
 }
 
-### Ingest invalid event
+### Ingest invalid event because of an invalid field
+POST http://localhost:8080/v1/events
+Content-Type: application/json
+X-API-Key: client-store-1
+
+{
+    "source": "",
+    "type": "payment.succeeded"
+}
+
+
+### Ingest invalid event because no X-API-Key
 POST http://localhost:8080/v1/events
 Content-Type: application/json
 
 {
-    "source": "",
+    "source": "shopify.store",
     "type": "payment.succeeded"
 }
