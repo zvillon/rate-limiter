@@ -10,15 +10,9 @@ import (
 
 	"github.com/joho/godotenv"
 	"github.com/redis/go-redis/v9"
+	"github.com/zvillon/pulse-ingest/internal/ingest"
 	"github.com/zvillon/pulse-ingest/internal/ratelimit"
 )
-
-type Event struct {
-	Source    string         `json:"source"`
-	Type      string         `json:"type"`
-	Payload   map[string]any `json:"payload"`
-	Timestamp time.Time      `json:"time"`
-}
 
 func main() {
 	// Init env variable
@@ -66,7 +60,7 @@ func main() {
 }
 
 func handleIngestEvent(w http.ResponseWriter, r *http.Request) {
-	var event Event
+	var event ingest.Event
 
 	if err := json.NewDecoder(r.Body).Decode(&event); err != nil {
 		http.Error(w, `{"error":"Invalid JSON"}`, http.StatusBadRequest)
