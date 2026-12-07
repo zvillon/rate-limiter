@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/joho/godotenv"
@@ -22,6 +25,9 @@ func main() {
 		log.Println("no .env file, using environment variables")
 	}
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	// Init redis
 	redisPort, serverDomain := os.Getenv("REDIS_PORT"), os.Getenv("SERVER_DOMAIN")
 	rdb := redis.NewClient(&redis.Options{
@@ -29,15 +35,23 @@ func main() {
 	})
 	defer rdb.Close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	pingCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
-	if err := ratelimit.Ping(ctx, rdb); err != nil {
+	if err := ratelimit.Ping(pingCtx, rdb); err != nil {
 		log.Fatalf("Connection to Redis failed : %v", err)
 	}
 	log.Printf("Connection to Redis successful")
 
-	limiter := ratelimit.NewLimiter(rdb, 5, 1*time.Minute)
+	pipeline := ingest.NewPipeline(10000, 10, 2*time.Second)
+
+	workerDone := make(chan struct{})
+	go func() {
+		pipeline.StartWorker(ctx)
+		close(workerDone)
+	}()
+
+	limiter := ratelimit.NewLimiter(rdb, 50, 1*time.Minute)
 
 	// Init mux, go's native http package
 	mux := http.NewServeMux()
@@ -47,38 +61,63 @@ func main() {
 		w.Write([]byte(`{"status":"ok"}`))
 	})
 
-	ingestHandler := http.HandlerFunc(handleIngestEvent)
-	mux.Handle("POST /v1/events", limiter.Middleware(ingestHandler))
+	// ingestHandler := http.HandlerFunc(handleIngestEvent)
+	mux.Handle("POST /v1/events", limiter.Middleware(handleIngestEvent(pipeline)))
 
-	addr := ":8080"
+	serverPort := os.Getenv("SERVER_PORT")
 
-	log.Printf("Server started on port %s", addr)
-
-	if err := http.ListenAndServe(addr, mux); err != nil {
-		log.Fatalf("Internal server error : %v", err)
+	server := &http.Server{
+		Addr:    ":" + serverPort,
+		Handler: mux,
 	}
+
+	go func() {
+		log.Printf("Server is running on %s:%s", serverDomain, serverPort)
+		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("Internal server error: %v", err)
+		}
+	}()
+
+	<-ctx.Done()
+	log.Println("Signal received, stopping the server..")
+
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer shutdownCancel()
+	server.Shutdown(shutdownCtx)
+
+	<-workerDone
+	log.Println("Server stopped without any leaks.")
 }
 
-func handleIngestEvent(w http.ResponseWriter, r *http.Request) {
-	var event ingest.Event
+func handleIngestEvent(pipeline *ingest.Pipeline) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var event ingest.Event
 
-	if err := json.NewDecoder(r.Body).Decode(&event); err != nil {
-		http.Error(w, `{"error":"Invalid JSON"}`, http.StatusBadRequest)
-		return
+		if err := json.NewDecoder(r.Body).Decode(&event); err != nil {
+			http.Error(w, `{"error":"Invalid JSON"}`, http.StatusBadRequest)
+			return
+		}
+
+		if event.Source == "" || event.Type == "" {
+			http.Error(w, `{"error":"Fields: 'source' and 'type' are required"}`, http.StatusBadRequest)
+			return
+		}
+
+		if event.Timestamp.IsZero() {
+			event.Timestamp = time.Now().UTC()
+		}
+
+		if err := pipeline.Enqueue(event); err != nil {
+			if errors.Is(err, ingest.ErrQueueFull) {
+				http.Error(w, `{"error":"Server overloaded, try again later"}`, http.StatusServiceUnavailable)
+				return
+			}
+			http.Error(w, `{"error":"Internal error"}`, http.StatusInternalServerError)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		w.Write([]byte(`{"status":"accepted"}`))
 	}
-
-	if event.Source == "" || event.Type == "" {
-		http.Error(w, `{"error":"Fields: 'source' and 'type' are required"}`, http.StatusBadRequest)
-		return
-	}
-
-	if event.Timestamp.IsZero() {
-		event.Timestamp = time.Now().UTC()
-	}
-
-	log.Printf("Received Event -> From: %s | Type: %s | Time: %s", event.Source, event.Type, event.Timestamp.Format(time.RFC3339))
-
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusAccepted)
-	w.Write([]byte(`{"status":"accepted"}`))
 }
