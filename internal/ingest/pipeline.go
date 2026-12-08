@@ -65,7 +65,7 @@ func (p *Pipeline) StartWorker(ctx context.Context) {
 }
 
 func (p *Pipeline) flush(batch []Event, reason string) {
-	log.Printf("[Flushing Batch %s]: Saving %d events (first: %s / %s)", reason, len(batch), batch[0].Source, batch[0].Type)
+	log.Printf("[Flushing Batch, Reason: %s]: Saving %d events (first: %s / %s)", reason, len(batch), batch[0].Source, batch[0].Type)
 }
 
 func (p *Pipeline) drainRemaining(currentBatch []Event) {
