@@ -9,15 +9,21 @@ import (
 
 type Pipeline struct {
 	queue         chan Event
+	saver         EventSaver
 	batchSize     int
 	flushInterval time.Duration
 }
 
+type EventSaver interface {
+	InsertBatch(ctx context.Context, events []Event) error
+}
+
 var ErrQueueFull = errors.New("Ingestion file full")
 
-func NewPipeline(bufferSize int, batchSize int, flushInterval time.Duration) *Pipeline {
+func NewPipeline(saver EventSaver, bufferSize int, batchSize int, flushInterval time.Duration) *Pipeline {
 	return &Pipeline{
 		queue:         make(chan Event, bufferSize),
+		saver:         saver,
 		batchSize:     batchSize,
 		flushInterval: flushInterval,
 	}
@@ -65,7 +71,15 @@ func (p *Pipeline) StartWorker(ctx context.Context) {
 }
 
 func (p *Pipeline) flush(batch []Event, reason string) {
-	log.Printf("[Flushing Batch, Reason: %s]: Saving %d events (first: %s / %s)", reason, len(batch), batch[0].Source, batch[0].Type)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if err := p.saver.InsertBatch(ctx, batch); err != nil {
+		log.Printf("[Batch error - %s] Failure while saving %d events: %v", reason, len(batch), err)
+		return
+	}
+
+	log.Printf("[Batch Ok - %s] %d event(s) were inserted inside in PostgresSQL", reason, len(batch))
 }
 
 func (p *Pipeline) drainRemaining(currentBatch []Event) {

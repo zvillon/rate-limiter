@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
@@ -15,6 +17,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/zvillon/pulse-ingest/internal/ingest"
 	"github.com/zvillon/pulse-ingest/internal/ratelimit"
+	"github.com/zvillon/pulse-ingest/internal/storage"
 )
 
 func main() {
@@ -43,7 +46,23 @@ func main() {
 	}
 	log.Printf("Connection to Redis successful")
 
-	pipeline := ingest.NewPipeline(10000, 10, 2*time.Second)
+	// Init database
+	dbURL := url.URL{
+		Scheme:   "postgres",
+		User:     url.UserPassword(os.Getenv("POSTGRES_USER"), os.Getenv("POSTGRES_PASSWORD")),
+		Host:     net.JoinHostPort(serverDomain, os.Getenv("POSTGRES_PORT")),
+		Path:     os.Getenv("POSTGRES_DB"),
+		RawQuery: "sslmode=disable",
+	}
+
+	store, err := storage.NewPostgresStore(ctx, &dbURL)
+	if err != nil {
+		log.Fatalf("Connection to Postgres failed: %v", err)
+	}
+	defer store.Close()
+	log.Printf("Connection to Postgres successful")
+
+	pipeline := ingest.NewPipeline(store, 10000, 10, 2*time.Second)
 
 	workerDone := make(chan struct{})
 	go func() {
