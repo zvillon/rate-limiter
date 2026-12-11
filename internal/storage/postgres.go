@@ -22,6 +22,7 @@ func NewPostgresStore(ctx context.Context, dbURL *url.URL) (*PostgresStore, erro
 	}
 
 	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
 		return nil, fmt.Errorf("Postgres ping: %w", err)
 	}
 
