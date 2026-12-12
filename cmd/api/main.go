@@ -22,11 +22,11 @@ const (
 	startupTimeout  = 5 * time.Second
 	shutdownTimeout = 5 * time.Second
 
-	queueSize     = 10000
-	batchSize     = 10
-	flushInterval = 2 * time.Second
+	queueSize     = 50000
+	batchSize     = 250
+	flushInterval = 500 * time.Millisecond
 
-	rateLimit       = 50
+	rateLimit       = 2000
 	rateLimitWindow = time.Minute
 )
 
